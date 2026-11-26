@@ -1,32 +1,29 @@
-"""Generate the full Tunova icon set from the user's logo (white T + swoosh on black)."""
+"""Generate the Tunova icon set: white T+swoosh glyph on Tunova blue (#0286FD)."""
 from PIL import Image, ImageDraw, ImageOps
 import os
 
-SRC = r"C:\Users\USER\.deepai-code\user-data\attachments\placeholder"
-SRC = r"C:/Users/USER/.deepai-code/userdata/attachments/4570e0b1-bbaf-42df-961c-aa011647d5ef-22f7f915-5cc2-4533-aff7-fa0135d40e7b.png"
+SRC = r"C:/Users/USER/.deepai-code/userdata/attachments/4570e0b1-bbaf-42df-961c-aa011647d5ef-616ff6f6-bdea-4070-9f00-e149eec79452.png"
 ROOT = r"C:/Users/USER/.deepai-code/projects/Tunova"
+BLUE = (2, 134, 253, 255)
 
 src = Image.open(SRC).convert("L")
-# Bounding box of the glyph (white on black)
-mask_full = src.point(lambda p: 255 if p > 40 else 0)
-bbox = mask_full.getbbox()
-glyph_src = src.crop(bbox)
+# White glyph on blue: alpha ramp so blue (~L114) -> 0, white -> 255
+alpha_full = src.point(lambda v: 0 if v < 150 else min(255, int((v - 150) / 105 * 255)))
+bbox = alpha_full.getbbox()
+glyph_src = alpha_full.crop(bbox)
 
-def glyph_rgba(size_w, size_h=None, tint=(255, 255, 255)):
-    """White (or tinted) glyph with alpha from luminance, scaled to fit size_w x size_h, preserving aspect."""
-    if size_h is None:
-        size_h = size_w
+def glyph_rgba(box_w, box_h, tint=(255, 255, 255)):
+    """White (or tinted) glyph with the source alpha, scaled to fit the box, aspect preserved."""
     ratio = glyph_src.height / glyph_src.width
-    if ratio >= size_h / size_w:
-        w = int(size_h / ratio)
-        h = size_h
+    if ratio >= box_h / box_w:
+        w = int(box_h / ratio)
+        h = int(box_h)
     else:
-        w = size_w
-        h = int(size_w * ratio)
+        w = int(box_w)
+        h = int(box_w * ratio)
     g = glyph_src.resize((w, h), Image.LANCZOS)
-    alpha = g
     out = Image.new("RGBA", (w, h), tint + (0,))
-    out.putalpha(alpha)
+    out.putalpha(g)
     return out
 
 def paste_center(canvas, glyph):
@@ -35,72 +32,63 @@ def paste_center(canvas, glyph):
     canvas.alpha_composite(glyph, (x, y))
     return canvas
 
-BLACK = (5, 5, 5, 255)
-
-def square_icon(size, glyph_frac):
-    """Full square icon: near-black background, glyph centered at glyph_frac of width."""
-    c = Image.new("RGBA", (size, size), BLACK)
-    paste_center(c, glyph_rgba(int(size * glyph_frac), int(size * glyph_frac)))
+def square_icon(size, fw, fh):
+    c = Image.new("RGBA", (size, size), BLUE)
+    paste_center(c, glyph_rgba(size * fw, size * fh))
     return c
 
-def round_icon(size, glyph_frac):
+def round_icon(size, fw, fh):
     c = Image.new("RGBA", (size, size), (0, 0, 0, 0))
     d = ImageDraw.Draw(c)
-    d.ellipse([0, 0, size - 1, size - 1], fill=BLACK)
-    paste_center(c, glyph_rgba(int(size * glyph_frac), int(size * glyph_frac)))
+    d.ellipse([0, 0, size - 1, size - 1], fill=BLUE)
+    paste_center(c, glyph_rgba(size * fw, size * fh))
     return c
 
-def adaptive_foreground(size, glyph_frac=0.20):
-    """Adaptive-icon foreground layer: transparent, glyph centered inside the safe zone."""
+def adaptive_foreground(size, fw, fh):
     c = Image.new("RGBA", (size, size), (0, 0, 0, 0))
-    paste_center(c, glyph_rgba(int(size * glyph_frac), int(size * glyph_frac)))
+    paste_center(c, glyph_rgba(size * fw, size * fh))
     return c
 
 densities = {"mdpi": 1.0, "hdpi": 1.5, "xhdpi": 2.0, "xxhdpi": 3.0, "xxxhdpi": 4.0}
 
+# proportions from the user's reference: glyph 0.365w x 0.319h of the full icon.
+FULL_W, FULL_H = 0.365, 0.319
+# adaptive foreground: visible area after launcher mask (~72%) must match the reference
+FG_W, FG_H = FULL_W * 0.72, FULL_H * 0.72
+
 MP = ROOT + "/androidApp/src/main/res"
 
-# --- legacy launcher icons (square + round) ---
 for d, s in densities.items():
     size = int(48 * s)
     p = f"{MP}/mipmap-{d}"
-    square_icon(size, 0.27).save(p + "/ic_launcher.webp", "WEBP", lossless=True)
-    round_icon(size, 0.25).save(p + "/ic_launcher_round.webp", "WEBP", lossless=True)
-    # --- adaptive foregrounds (108dp grid) ---
+    square_icon(size, FULL_W, FULL_H).save(p + "/ic_launcher.webp", "WEBP", lossless=True)
+    round_icon(size, FULL_W * 0.95, FULL_H * 0.95).save(p + "/ic_launcher_round.webp", "WEBP", lossless=True)
     fsize = int(108 * s)
-    fg = adaptive_foreground(fsize)
+    fg = adaptive_foreground(fsize, FG_W, FG_H)
     for name in ["ic_launcher_foreground", "ic_launcher_round_foreground",
                  "ic_launcher_minimalism_dark_foreground", "ic_launcher_minimalism_light_foreground",
                  "ic_launcher_old_school_foreground"]:
         fg.save(f"{p}/{name}.webp", "WEBP", lossless=True)
 
-# --- drawable PNGs (replace vector xmls) ---
 ND = MP + "/drawable-nodpi"
 os.makedirs(ND, exist_ok=True)
-# adaptive foreground referenced as @drawable (pixel variant + old v24 xml)
-adaptive_foreground(432).save(ND + "/ic_launcher_foreground.png", "PNG")
-adaptive_foreground(432).save(ND + "/ic_launcher_pixel_foreground.png", "PNG")
-# themed (monochrome) icon layer
-adaptive_foreground(432, 0.30).save(ND + "/monochrome.png", "PNG")
-# notification small icon: white glyph on transparent
-adaptive_foreground(432, 0.32).save(ND + "/mono.png", "PNG")
+adaptive_foreground(432, FG_W, FG_H).save(ND + "/ic_launcher_foreground.png", "PNG")
+adaptive_foreground(432, FG_W, FG_H).save(ND + "/ic_launcher_pixel_foreground.png", "PNG")
+adaptive_foreground(432, 0.34, 0.30).save(ND + "/monochrome.png", "PNG")
+adaptive_foreground(432, 0.36, 0.32).save(ND + "/mono.png", "PNG")
 
-# --- in-app icons ---
-appicon = square_icon(432, 0.27)
+appicon = square_icon(432, FULL_W, FULL_H)
 appicon.save(MP + "/drawable/app_icon.png", "PNG")
 
 CR = ROOT + "/composeApp/src/commonMain/composeResources/drawable"
 appicon.save(CR + "/app_icon.png", "PNG")
 
-# circular in-app icon: match existing size
 try:
-    csize = Image.open(CR + "/circle_app_icon.png").size
-    csize = csize[0]
+    csize = Image.open(CR + "/circle_app_icon.png").size[0]
 except Exception:
     csize = 432
-round_icon(csize, 0.25).save(CR + "/circle_app_icon.png", "PNG")
+round_icon(csize, FULL_W * 0.95, FULL_H * 0.95).save(CR + "/circle_app_icon.png", "PNG")
 
-# icon-picker option previews: all six become the new icon, keep each existing size
 for name in ["app_icon_option_liquid_glass.png", "app_icon_option_minimalism_dark.png",
              "app_icon_option_minimalism_light.png", "app_icon_option_old_school.png",
              "app_icon_option_pixel.png"]:
@@ -109,24 +97,22 @@ for name in ["app_icon_option_liquid_glass.png", "app_icon_option_minimalism_dar
         s = Image.open(p).size[0]
     except Exception:
         s = 432
-    square_icon(s, 0.27).save(p, "PNG")
+    square_icon(s, FULL_W, FULL_H).save(p, "PNG")
 
-# --- widget preview: swap the old cyan logo for the white T ---
+# --- widget preview: white glyph (widget bg stays teal) ---
 pw = Image.open(CR + "/preview_widget.png").convert("RGBA")
-bgc = pw.getpixel((860, 15))
-# find the old logo bbox in the right 25% of the image
-right = pw.crop((pw.width - int(pw.width * 0.25), 0, pw.width, pw.height)).convert("RGB")
-diff = ImageOps.invert(right.convert("L"))
-lb = diff.point(lambda v: 255 if v > 30 else 0).getbbox()
+frac = 0.25
+right = pw.crop((pw.width - int(pw.width * frac), 0, pw.width, pw.height)).convert("RGB")
+lb = ImageOps.invert(right.convert("L")).point(lambda v: 255 if v > 30 else 0).getbbox()
 if lb:
-    x0 = pw.width - int(pw.width * 0.25) + lb[0]
-    y0, x1, y1 = lb[1], pw.width - int(pw.width * 0.25) + lb[2], lb[3]
+    x0 = pw.width - int(pw.width * frac) + lb[0]
+    y0, x1, y1 = lb[1], pw.width - int(pw.width * frac) + lb[2], lb[3]
+    bgc = pw.getpixel((pw.width - 5, 5))
     d = ImageDraw.Draw(pw)
-    d.rectangle([x0 - 4, y0 - 4, x1 + 4, y1 + 4], fill=bgc)
-    h = y1 - y0
-    w = x1 - x0
-    g = glyph_rgba(w, h)
-    pw.alpha_composite(g, (x0, y0))
+    d.rectangle([x0 - 6, y0 - 6, x1 + 6, y1 + 6], fill=bgc)
+    w, h = x1 - x0, y1 - y0
+    g = glyph_rgba(w * 0.50, h * 0.50)
+    pw.alpha_composite(g, (x0 + (w - g.width) // 2, y0 + (h - g.height) // 2))
 pw.convert("RGB").save(CR + "/preview_widget.png", "PNG")
 
 print("done", bbox)
