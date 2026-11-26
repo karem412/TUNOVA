@@ -3,7 +3,7 @@ from PIL import Image, ImageDraw, ImageOps
 import os
 
 SRC = r"C:\Users\USER\.deepai-code\user-data\attachments\placeholder"
-SRC = r"C:/Users/USER/.deepai-code/userdata/attachments/4570e0b1-bbaf-42df-961c-aa011647d5ef-438b1337-9ddb-4827-86a3-b65e0b64acc3.png"
+SRC = r"C:/Users/USER/.deepai-code/userdata/attachments/4570e0b1-bbaf-42df-961c-aa011647d5ef-22f7f915-5cc2-4533-aff7-fa0135d40e7b.png"
 ROOT = r"C:/Users/USER/.deepai-code/projects/Tunova"
 
 src = Image.open(SRC).convert("L")
@@ -50,7 +50,7 @@ def round_icon(size, glyph_frac):
     paste_center(c, glyph_rgba(int(size * glyph_frac), int(size * glyph_frac)))
     return c
 
-def adaptive_foreground(size, glyph_frac=0.58):
+def adaptive_foreground(size, glyph_frac=0.20):
     """Adaptive-icon foreground layer: transparent, glyph centered inside the safe zone."""
     c = Image.new("RGBA", (size, size), (0, 0, 0, 0))
     paste_center(c, glyph_rgba(int(size * glyph_frac), int(size * glyph_frac)))
@@ -64,8 +64,8 @@ MP = ROOT + "/androidApp/src/main/res"
 for d, s in densities.items():
     size = int(48 * s)
     p = f"{MP}/mipmap-{d}"
-    square_icon(size, 0.62).save(p + "/ic_launcher.webp", "WEBP", lossless=True)
-    round_icon(size, 0.55).save(p + "/ic_launcher_round.webp", "WEBP", lossless=True)
+    square_icon(size, 0.27).save(p + "/ic_launcher.webp", "WEBP", lossless=True)
+    round_icon(size, 0.25).save(p + "/ic_launcher_round.webp", "WEBP", lossless=True)
     # --- adaptive foregrounds (108dp grid) ---
     fsize = int(108 * s)
     fg = adaptive_foreground(fsize)
@@ -81,12 +81,12 @@ os.makedirs(ND, exist_ok=True)
 adaptive_foreground(432).save(ND + "/ic_launcher_foreground.png", "PNG")
 adaptive_foreground(432).save(ND + "/ic_launcher_pixel_foreground.png", "PNG")
 # themed (monochrome) icon layer
-adaptive_foreground(432, 0.58).save(ND + "/monochrome.png", "PNG")
+adaptive_foreground(432, 0.30).save(ND + "/monochrome.png", "PNG")
 # notification small icon: white glyph on transparent
-adaptive_foreground(432, 0.60).save(ND + "/mono.png", "PNG")
+adaptive_foreground(432, 0.32).save(ND + "/mono.png", "PNG")
 
 # --- in-app icons ---
-appicon = square_icon(432, 0.70)
+appicon = square_icon(432, 0.27)
 appicon.save(MP + "/drawable/app_icon.png", "PNG")
 
 CR = ROOT + "/composeApp/src/commonMain/composeResources/drawable"
@@ -98,7 +98,7 @@ try:
     csize = csize[0]
 except Exception:
     csize = 432
-round_icon(csize, 0.60).save(CR + "/circle_app_icon.png", "PNG")
+round_icon(csize, 0.25).save(CR + "/circle_app_icon.png", "PNG")
 
 # icon-picker option previews: all six become the new icon, keep each existing size
 for name in ["app_icon_option_liquid_glass.png", "app_icon_option_minimalism_dark.png",
@@ -109,7 +109,7 @@ for name in ["app_icon_option_liquid_glass.png", "app_icon_option_minimalism_dar
         s = Image.open(p).size[0]
     except Exception:
         s = 432
-    square_icon(s, 0.70).save(p, "PNG")
+    square_icon(s, 0.27).save(p, "PNG")
 
 # --- widget preview: swap the old cyan logo for the white T ---
 pw = Image.open(CR + "/preview_widget.png").convert("RGBA")
