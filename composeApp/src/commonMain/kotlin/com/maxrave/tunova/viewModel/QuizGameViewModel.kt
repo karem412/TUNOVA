@@ -120,7 +120,7 @@ class QuizGameViewModel(
         const val CLIP_MS = 8_000L
 
         /** Feedback flash before the next round. */
-        const val FEEDBACK_MS = 1_300L
+        const val FEEDBACK_MS = 500L
 
         const val MAX_ROUNDS = 10
 
@@ -186,11 +186,24 @@ class QuizGameViewModel(
         elapsedMs = 0L
         streamCache.clear()
         clipPlayer.stop()
+        // Pre-fetch every snippet URL in the background: rounds then switch in <1s.
+        viewModelScope.launch {
+            pool.forEach { song ->
+                launch {
+                    if (!streamCache.containsKey(song.videoId)) {
+                        val url =
+                            streamRepository.getStream(dataStoreManager, song.videoId, false, false).first()
+                                ?: streamRepository.getStream(dataStoreManager, song.videoId, false, true).first()
+                        streamCache[song.videoId] = url
+                    }
+                }
+            }
+        }
         viewModelScope.launch {
             _state.update { it.copy(phase = QuizPhase.GetReady, elapsedMs = 0L, round = null) }
-            // "Get ready" — 3..2..1
+            // "Get ready" — 3..2..1 (quickened)
             for (i in 3 downTo 1) {
-                delay(1_000)
+                delay(700)
             }
             nextRound()
         }

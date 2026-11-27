@@ -69,7 +69,7 @@ class QuizViewModel(
                             collage =
                                 resource.data
                                     ?.filter { r -> r.browseId.isNotEmpty() && !r.thumbnails.isNullOrEmpty() }
-                                    ?.take(4)
+                                    ?.take(6)
                                     .orEmpty(),
                         )
                     }

@@ -194,96 +194,81 @@ class HomeViewModel(
             }
         regionCode = runBlocking { dataStoreManager.location.first() }
         homeJob?.cancel()
+        // Each home section streams in independently: the song list renders the moment its
+        // own request lands, instead of the whole screen waiting for the slowest of the
+        // four requests (that combine() wait was the main reason startup felt slow).
         homeJob =
             viewModelScope.launch {
-                combine(
-                    homeRepository.getHomeData(
-                        params,
-                        getString(Res.string.view_count),
-                        getString(Res.string.song),
-                    ),
-                    homeRepository.getMoodAndMomentsData(),
-                    homeRepository.getChartData(dataStoreManager.chartKey.first()),
-                    homeRepository.getNewRelease(
-                        getString(Res.string.new_release),
-                        getString(Res.string.music_video),
-                    ),
-                ) { home, exploreMood, exploreChart, newRelease ->
-                    HomeDataCombine(home, exploreMood, exploreChart, newRelease)
-                }.collect { result ->
-                    val home = result.home
-                    Logger.d("home size", "${home.data?.second?.size}")
-                    val exploreMoodItem = result.mood
-                    val chart = result.chart
-                    val newRelease = result.newRelease
-                    when (home) {
-                        is Resource.Success -> {
-                            _continuation.value = home.data?.first
-                            _homeItemList.value = home.data?.second ?: listOf()
-                            _homeBackground.value = home.data?.third
-                        }
+                launch {
+                    homeRepository
+                        .getHomeData(
+                            params,
+                            getString(Res.string.view_count),
+                            getString(Res.string.song),
+                        ).collect { home ->
+                            Logger.d("home size", "${home.data?.second?.size}")
+                            when (home) {
+                                is Resource.Success -> {
+                                    _continuation.value = home.data?.first
+                                    _homeItemList.value = home.data?.second ?: listOf()
+                                    _homeBackground.value = home.data?.third
+                                }
 
-                        else -> {
-                            _continuation.value = null
-                            _homeItemList.value = listOf()
+                                else -> {
+                                    _continuation.value = null
+                                    _homeItemList.value = listOf()
+                                    home.message?.let {
+                                        showSnackBarErrorState.emit(it)
+                                        Logger.w("Error", "getHomeItemList: $it")
+                                    }
+                                }
+                            }
+                            if (continuation.value.isNullOrEmpty()) {
+                                _homeListState.value = ListState.PAGINATION_EXHAUST
+                            } else {
+                                _homeListState.value = ListState.IDLE
+                            }
+                            regionCodeChart.value = dataStoreManager.chartKey.first()
+                            loading.value = false
+                            dataStoreManager.cookie.first().let {
+                                if (it != "") {
+                                    _accountInfo.emit(
+                                        Pair(
+                                            dataStoreManager.getString("AccountName").first(),
+                                            dataStoreManager.getString("AccountThumbUrl").first(),
+                                        ),
+                                    )
+                                }
+                            }
+                        }
+                }
+                launch {
+                    homeRepository.getMoodAndMomentsData().collect { mood ->
+                        when (mood) {
+                            is Resource.Success -> _exploreMoodItem.value = mood.data
+                            else -> _exploreMoodItem.value = null
                         }
                     }
-                    if (continuation.value.isNullOrEmpty()) {
-                        _homeListState.value = ListState.PAGINATION_EXHAUST
-                    } else {
-                        _homeListState.value = ListState.IDLE
-                    }
-                    when (chart) {
-                        is Resource.Success -> {
-                            _chart.value = chart.data
-                        }
-
-                        else -> {
-                            _chart.value = null
+                }
+                launch {
+                    homeRepository.getChartData(dataStoreManager.chartKey.first()).collect { chart ->
+                        when (chart) {
+                            is Resource.Success -> _chart.value = chart.data
+                            else -> _chart.value = null
                         }
                     }
-                    when (newRelease) {
-                        is Resource.Success -> {
-                            _newRelease.value = newRelease.data ?: arrayListOf()
+                }
+                launch {
+                    homeRepository
+                        .getNewRelease(
+                            getString(Res.string.new_release),
+                            getString(Res.string.music_video),
+                        ).collect { newRelease ->
+                            when (newRelease) {
+                                is Resource.Success -> _newRelease.value = newRelease.data ?: arrayListOf()
+                                else -> _newRelease.value = arrayListOf()
+                            }
                         }
-
-                        else -> {
-                            _newRelease.value = arrayListOf()
-                        }
-                    }
-                    when (exploreMoodItem) {
-                        is Resource.Success -> {
-                            _exploreMoodItem.value = exploreMoodItem.data
-                        }
-
-                        else -> {
-                            _exploreMoodItem.value = null
-                        }
-                    }
-                    regionCodeChart.value = dataStoreManager.chartKey.first()
-                    Logger.d("HomeViewModel", "getHomeItemList: $result")
-                    dataStoreManager.cookie.first().let {
-                        if (it != "") {
-                            _accountInfo.emit(
-                                Pair(
-                                    dataStoreManager.getString("AccountName").first(),
-                                    dataStoreManager.getString("AccountThumbUrl").first(),
-                                ),
-                            )
-                        }
-                    }
-                    when {
-                        home is Resource.Error -> home.message
-                        exploreMoodItem is Resource.Error -> exploreMoodItem.message
-                        chart is Resource.Error -> chart.message
-                        else -> null
-                    }?.let {
-                        showSnackBarErrorState.emit(it)
-                        Logger.w("Error", "getHomeItemList: ${home.message}")
-                        Logger.w("Error", "getHomeItemList: ${exploreMoodItem.message}")
-                        Logger.w("Error", "getHomeItemList: ${chart.message}")
-                    }
-                    loading.value = false
                 }
             }
     }

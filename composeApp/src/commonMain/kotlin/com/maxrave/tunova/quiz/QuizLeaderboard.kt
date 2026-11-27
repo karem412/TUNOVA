@@ -21,8 +21,8 @@ import kotlinx.serialization.json.Json
  * empty the quiz runs local-only and hides the global board.
  */
 object QuizLeaderboardConfig {
-    var BASE_URL: String = ""
-    var API_KEY: String = ""
+    var BASE_URL: String = "https://ilxupcyfiozknpnttsmi.supabase.co"
+    var API_KEY: String = "sb_publishable_4hm2nwDQ70ftRY5wB_3OQg_OxZl17LQ"
     const val TABLE = "quiz_scores"
 
     fun enabled(): Boolean = BASE_URL.isNotBlank() && API_KEY.isNotBlank()
@@ -36,6 +36,16 @@ data class QuizLeaderboardEntry(
     val time_ms: Long,
     val artist_id: String,
     val created_at: String = "",
+)
+
+/** Payload sent on submit — created_at is left to the database default. */
+@Serializable
+private data class SubmitBody(
+    val name: String,
+    val score: Int,
+    val total: Int,
+    val time_ms: Long,
+    val artist_id: String,
 )
 
 /**
@@ -83,8 +93,8 @@ class QuizLeaderboardClient(private val http: HttpClient) {
                     header("Prefer", "return=minimal")
                     setBody(
                         json.encodeToString(
-                            QuizLeaderboardEntry.serializer(),
-                            QuizLeaderboardEntry(name = name, score = score, total = total, time_ms = timeMs, artist_id = artistId),
+                            SubmitBody.serializer(),
+                            SubmitBody(name = name, score = score, total = total, time_ms = timeMs, artist_id = artistId),
                         ),
                     )
                 }
