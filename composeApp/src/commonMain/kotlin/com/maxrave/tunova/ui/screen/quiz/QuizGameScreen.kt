@@ -49,6 +49,8 @@ import com.maxrave.tunova.ui.icon.Close
 import com.maxrave.tunova.ui.icon.SimpIcons
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.maxrave.tunova.ui.theme.typo
+import com.maxrave.tunova.quiz.QuizLeaderboardConfig
+import com.maxrave.tunova.quiz.QuizLeaderboardEntry
 import com.maxrave.tunova.viewModel.QuizPhase
 import com.maxrave.tunova.viewModel.QuizGameViewModel
 import com.maxrave.tunova.viewModel.QuizSongOption
@@ -108,6 +110,10 @@ fun QuizGameScreen(
             timeMs = phase.timeMs,
             percentile = phase.percentile,
             bestRecord = phase.bestRecord,
+            leaderboard = phase.leaderboard,
+            playerName = phase.playerName,
+            submitted = phase.submitted,
+            onJoinLeaderboard = { viewModel.joinLeaderboard(it) },
             onPlayAgain = { viewModel.playAgain() },
             onBack = { navController.popBackStack() },
         )
@@ -141,7 +147,8 @@ private fun QuizIntro(
             Modifier
                 .fillMaxSize()
                 .background(MaterialTheme.colorScheme.background)
-                .statusBarsPadding(),
+                .statusBarsPadding()
+                .padding(bottom = 96.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
         Row(modifier = Modifier.fillMaxWidth().padding(4.dp)) {
@@ -150,26 +157,27 @@ private fun QuizIntro(
             }
         }
         Spacer(modifier = Modifier.height(4.dp))
+        // (nav-bar clearance handled below)
         AsyncImage(
             model = state.artistThumbnail,
             contentDescription = null,
             contentScale = ContentScale.Crop,
-            modifier = Modifier.size(280.dp).clip(CircleShape),
+            modifier = Modifier.size(190.dp).clip(CircleShape),
         )
-        Spacer(modifier = Modifier.height(24.dp))
+        Spacer(modifier = Modifier.height(16.dp))
         Text(
             text = state.artistName,
-            style = typo().headlineSmall.copy(fontWeight = FontWeight.Bold),
+            style = typo().titleLarge.copy(fontWeight = FontWeight.Bold),
             color = MaterialTheme.colorScheme.onBackground,
         )
-        Spacer(modifier = Modifier.height(8.dp))
+        Spacer(modifier = Modifier.height(6.dp))
         Text(
             text = "Guess the song and compete\nwith your music friends",
             style = typo().bodyMedium,
             color = MaterialTheme.colorScheme.onBackground.copy(alpha = 0.75f),
             textAlign = TextAlign.Center,
         )
-        Spacer(modifier = Modifier.height(20.dp))
+        Spacer(modifier = Modifier.height(14.dp))
         Surface(
             shape = RoundedCornerShape(16.dp),
             color = MaterialTheme.colorScheme.surfaceContainerHigh,
@@ -190,14 +198,6 @@ private fun QuizIntro(
             }
         }
         Spacer(modifier = Modifier.weight(1f))
-        if (bestRecord == null && state.round == null) {
-            Text(
-                text = "10 songs · pick the right title from a short clip",
-                style = typo().labelSmall,
-                color = MaterialTheme.colorScheme.onBackground.copy(alpha = 0.55f),
-                modifier = Modifier.padding(bottom = 12.dp),
-            )
-        }
         Surface(
             shape = RoundedCornerShape(28.dp),
             color = MaterialTheme.colorScheme.onBackground,
@@ -205,7 +205,6 @@ private fun QuizIntro(
                 Modifier
                     .fillMaxWidth()
                     .padding(horizontal = 40.dp)
-                    .padding(bottom = 40.dp)
                     .clickable { onStart() },
         ) {
             Text(
@@ -216,6 +215,12 @@ private fun QuizIntro(
                 textAlign = TextAlign.Center,
             )
         }
+        Text(
+            text = "10 songs · pick the right title from a short clip",
+            style = typo().labelSmall,
+            color = MaterialTheme.colorScheme.onBackground.copy(alpha = 0.55f),
+            modifier = Modifier.padding(top = 10.dp, bottom = 16.dp),
+        )
     }
 }
 
@@ -333,7 +338,8 @@ private fun QuizPlayLayout(
             Modifier
                 .fillMaxSize()
                 .background(MaterialTheme.colorScheme.background)
-                .statusBarsPadding(),
+                .statusBarsPadding()
+                .padding(bottom = 110.dp),
     ) {
         // Header: X | ≡ EQUALS | timer pill
         Row(
@@ -384,6 +390,23 @@ private fun QuizPlayLayout(
         }
 
         Spacer(modifier = Modifier.height(16.dp))
+
+        // Clip loading hint
+        androidx.compose.animation.AnimatedVisibility(visible = state.clipLoading && state.phase == QuizPhase.Guessing) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.Center,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp, color = MaterialTheme.colorScheme.primary)
+                Spacer(modifier = Modifier.width(8.dp))
+                Text(
+                    text = "Loading clip…",
+                    style = typo().labelMedium,
+                    color = MaterialTheme.colorScheme.onBackground.copy(alpha = 0.6f),
+                )
+            }
+        }
 
         // Options
         LazyColumn(
@@ -467,6 +490,10 @@ private fun QuizResult(
     timeMs: Long,
     percentile: String,
     bestRecord: com.maxrave.tunova.viewModel.QuizRecord?,
+    leaderboard: List<QuizLeaderboardEntry>,
+    playerName: String,
+    submitted: Boolean,
+    onJoinLeaderboard: (String) -> Unit,
     onPlayAgain: () -> Unit,
     onBack: () -> Unit,
 ) {
@@ -476,7 +503,8 @@ private fun QuizResult(
                 .fillMaxSize()
                 .background(
                     Brush.verticalGradient(listOf(Color(0xFF92400E), Color(0xFF451A03), Color.Black)),
-                ).statusBarsPadding(),
+                ).statusBarsPadding()
+                .padding(bottom = 96.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
         Row(modifier = Modifier.fillMaxWidth().padding(4.dp)) {
@@ -516,6 +544,96 @@ private fun QuizResult(
                     style = typo().labelMedium,
                     color = Color.White.copy(alpha = 0.75f),
                 )
+            }
+        }
+        Spacer(modifier = Modifier.height(16.dp))
+
+        // Global leaderboard (visible once a server is configured)
+        if (QuizLeaderboardConfig.enabled()) {
+            val nameInput = androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf(playerName) }
+            Surface(
+                shape = RoundedCornerShape(16.dp),
+                color = Color.Black.copy(alpha = 0.45f),
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 24.dp),
+            ) {
+                Column(modifier = Modifier.fillMaxWidth().padding(12.dp)) {
+                    Text(
+                        text = "🏆 Top fans in the world",
+                        style = typo().titleSmall.copy(fontWeight = FontWeight.Bold),
+                        color = Color.White,
+                    )
+                    Spacer(modifier = Modifier.height(8.dp))
+                    if (leaderboard.isEmpty()) {
+                        Text(
+                            text = "Be the first on the board — fastest perfect run wins.",
+                            style = typo().labelMedium,
+                            color = Color.White.copy(alpha = 0.7f),
+                        )
+                    } else {
+                        leaderboard.take(10).forEachIndexed { i, e ->
+                            Row(
+                                modifier = Modifier.fillMaxWidth().padding(vertical = 3.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Text(
+                                    text = (i + 1).toString() + ".",
+                                    style = typo().labelMedium,
+                                    color = Color.White.copy(alpha = 0.7f),
+                                    modifier = Modifier.width(24.dp),
+                                )
+                                Text(
+                                    text = e.name,
+                                    style = typo().bodySmall.copy(fontWeight = if (i == 0) FontWeight.Bold else FontWeight.Normal),
+                                    color = Color.White,
+                                    modifier = Modifier.weight(1f),
+                                )
+                                Text(
+                                    text = e.score.toString() + "/" + e.total.toString(),
+                                    style = typo().labelMedium,
+                                    color = Color.White,
+                                )
+                                Spacer(modifier = Modifier.width(8.dp))
+                                Text(
+                                    text = formatClock(e.time_ms),
+                                    style = typo().labelMedium,
+                                    color = Color.White.copy(alpha = 0.75f),
+                                )
+                            }
+                        }
+                    }
+                    Spacer(modifier = Modifier.height(10.dp))
+                    if (!submitted) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            androidx.compose.material3.OutlinedTextField(
+                                value = nameInput.value,
+                                onValueChange = { nameInput.value = it },
+                                singleLine = true,
+                                placeholder = { Text("Your name", style = typo().bodySmall, color = Color.White.copy(alpha = 0.6f)) },
+                                textStyle = typo().bodySmall.copy(color = Color.White),
+                                modifier = Modifier.width(190.dp),
+                            )
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Surface(
+                                shape = RoundedCornerShape(10.dp),
+                                color = Color.White,
+                                modifier = Modifier.clickable { onJoinLeaderboard(nameInput.value) },
+                            ) {
+                                Text(
+                                    text = "Submit",
+                                    style = typo().labelMedium.copy(fontWeight = FontWeight.Bold),
+                                    color = Color.Black,
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                                )
+                            }
+                        }
+                    } else {
+                        Text(
+                            text = "✅ Your run is on the world board",
+                            style = typo().labelMedium,
+                            color = CorrectGreen,
+                        )
+                    }
+                }
             }
         }
         Spacer(modifier = Modifier.weight(1f))

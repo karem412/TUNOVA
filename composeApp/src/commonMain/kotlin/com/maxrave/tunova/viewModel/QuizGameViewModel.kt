@@ -8,7 +8,12 @@ import com.maxrave.domain.repository.StreamRepository
 import com.maxrave.domain.utils.Resource
 import com.maxrave.logger.Logger
 import com.maxrave.tunova.quiz.QuizClipPlayer
+import com.maxrave.tunova.quiz.QuizLeaderboardClient
+import com.maxrave.tunova.quiz.QuizLeaderboardEntry
+import com.maxrave.tunova.quiz.QuizLeaderboardConfig
 import com.maxrave.tunova.quiz.quizClipPlayer
+import io.ktor.client.HttpClient
+import io.ktor.client.engine.cio.CIO
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -57,6 +62,9 @@ sealed interface QuizPhase {
         val timeMs: Long,
         val percentile: String,
         val bestRecord: QuizRecord?,
+        val leaderboard: List<QuizLeaderboardEntry> = emptyList(),
+        val playerName: String = "",
+        val submitted: Boolean = false,
     ) : QuizPhase
 }
 
@@ -74,6 +82,8 @@ data class QuizGamePhase(
     val artistThumbnail: String = "",
     val round: QuizRound? = null,
     val songsLeft: Int = 0,
+    /** True while the snippet URL is being fetched / buffered. */
+    val clipLoading: Boolean = false,
     /** Running clock, only ticks while a clip is playing (guessing time). */
     val elapsedMs: Long = 0L,
 ) {
@@ -92,6 +102,7 @@ class QuizGameViewModel(
     val state: StateFlow<QuizGamePhase> = _state.asStateFlow()
 
     private val clipPlayer: QuizClipPlayer = quizClipPlayer()
+    private val leaderboard = QuizLeaderboardClient(HttpClient(CIO))
 
     private var pool: List<QuizSongOption> = emptyList()
     private var roundIndex = 0
@@ -114,6 +125,7 @@ class QuizGameViewModel(
         const val MAX_ROUNDS = 10
 
         private const val BEST_PREFIX = "quiz_best_"
+        private const val PLAYER_NAME_KEY = "quiz_player_name"
     }
 
     fun initQuiz(
@@ -128,16 +140,20 @@ class QuizGameViewModel(
             val best = loadBestRecord(artistId)
             artistRepository.getArtistData(artistId).collect { resource ->
                 when (resource) {
+                    // The repository emits placeholder Successes with null data before the real
+                    // browse lands; only a non-null payload counts.
                     is Resource.Success -> {
                         val songs =
                             resource.data?.songs?.results
                                 .orEmpty()
-                                .filter { it.isAvailable && it.videoId.isNotBlank() && it.durationSeconds >= 45 }
+                                // NOTE: shelf rows have no duration text, so durationSeconds is
+                                // unreliable — never filter on it here.
+                                .filter { it.isAvailable && it.videoId.isNotBlank() }
                                 .distinctBy { it.title.trim().lowercase() }
                                 .take(14)
+                        Logger.i("QuizGame", "Artist $artistId: ${songs.size} usable songs")
                         if (songs.size < 3) {
-                            // Not enough playable material for a quiz.
-                            _state.update { it.copy(phase = QuizPhase.Intro(best)) }
+                            // Wait for a later emission before giving up — the first one is often empty.
                             return@collect
                         }
                         pool =
@@ -228,21 +244,27 @@ class QuizGameViewModel(
                 songsLeft = pool.size - roundIndex,
             )
         }
+        _state.update { it.copy(clipLoading = true) }
         viewModelScope.launch {
-            val url =
-                streamCache[correct.videoId]
-                    ?: streamRepository
-                        .getStream(dataStoreManager, correct.videoId, false, false)
-                        .first()
-                        .also { streamCache[correct.videoId] = it }
+            var url = streamCache[correct.videoId]
+            if (url == null) {
+                // Audio-only first; some uploads only serve the muxed track.
+                url =
+                    streamRepository.getStream(dataStoreManager, correct.videoId, false, false).first()
+                        ?: streamRepository.getStream(dataStoreManager, correct.videoId, false, true).first()
+                streamCache[correct.videoId] = url
+            }
+            Logger.i("QuizGame", "Clip url for ${correct.videoId}: ${url != null}")
             if (url.isNullOrBlank()) {
                 // Clip unavailable: drop the song and try the next.
                 pool = pool.filter { it.videoId != correct.videoId }
+                _state.update { it.copy(clipLoading = false) }
                 nextRound()
                 return@launch
             }
             val startMs = clipStartMs(correct.durationMs)
             clipPlayer.play(url, startMs)
+            _state.update { it.copy(clipLoading = false) }
             startTimer()
             clipTimeoutJob =
                 launch {
@@ -268,9 +290,46 @@ class QuizGameViewModel(
                     best
                 }
             clipPlayer.stop()
+            val savedName = dataStoreManager.getString(PLAYER_NAME_KEY).first().orEmpty()
             _state.update {
-                it.copy(phase = QuizPhase.Done(score, total, elapsedMs, percentile(score), newBest))
+                it.copy(
+                    phase = QuizPhase.Done(score, total, elapsedMs, percentile(score), newBest, playerName = savedName),
+                )
             }
+            // Global board (only when a server is configured).
+            if (QuizLeaderboardConfig.enabled()) {
+                refreshLeaderboard()
+                if (savedName.isNotBlank()) {
+                    leaderboard.submit(artistId, savedName, score, total, elapsedMs)
+                    refreshLeaderboard()
+                    _state.update { it.copy(phase = (it.phase as QuizPhase.Done).copy(submitted = true)) }
+                }
+            }
+        }
+    }
+
+    /** Saves the display name used on the global board, then submits this run. */
+    fun joinLeaderboard(name: String) {
+        val trimmed = name.trim()
+        if (trimmed.isBlank()) return
+        viewModelScope.launch {
+            dataStoreManager.putString(PLAYER_NAME_KEY, trimmed)
+            val phase = _state.value.phase as? QuizPhase.Done ?: return@launch
+            leaderboard.submit(artistId, trimmed, phase.score, phase.total, phase.timeMs)
+            val board = leaderboard.top(artistId)
+            _state.update {
+                it.copy(
+                    phase = (it.phase as QuizPhase.Done).copy(submitted = true, playerName = trimmed, leaderboard = board),
+                )
+            }
+        }
+    }
+
+    private suspend fun refreshLeaderboard() {
+        val board = leaderboard.top(artistId)
+        _state.update {
+            val done = it.phase as? QuizPhase.Done
+            if (done != null) it.copy(phase = done.copy(leaderboard = board)) else it
         }
     }
 
@@ -292,7 +351,8 @@ class QuizGameViewModel(
                 while (isActive && timerRunning) {
                     delay(50)
                     val now = System.nanoTime()
-                    _state.update { it.copy(elapsedMs = it.elapsedMs + (now - lastTick) / 1_000_000) }
+                    elapsedMs += (now - lastTick) / 1_000_000
+                    _state.update { it.copy(elapsedMs = elapsedMs) }
                     lastTick = now
                 }
             }
@@ -322,9 +382,14 @@ class QuizGameViewModel(
     // --- helpers ---
 
     private fun clipStartMs(durationMs: Long): Long {
-        val duration = durationMs.coerceAtLeast(60_000L)
-        val maxStart = (duration - CLIP_MS).coerceAtLeast(0L)
-        return Random.nextLong(0L, maxStart)
+        return if (durationMs >= 90_000L) {
+            // Skip intros: start at least a minute in when we know the length.
+            val maxStart = (durationMs - CLIP_MS).coerceAtLeast(60_000L)
+            Random.nextLong(60_000L, maxStart + 1)
+        } else {
+            // Shelf rows often come without duration text; use a safe mid-song range.
+            Random.nextLong(30_000L, 70_000L)
+        }
     }
 
     /** Local stand-in for YouTube's global fan percentile. */

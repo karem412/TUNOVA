@@ -15,7 +15,20 @@ actual class QuizClipPlayer(
 ) {
     private var player: ExoPlayer? = null
     private val httpFactory =
-        OkHttpDataSource.Factory(OkHttpClient.Builder().build())
+        OkHttpDataSource.Factory(
+            OkHttpClient
+                .Builder()
+                // googlevideo is picky about a real browser-ish user agent.
+                .addInterceptor { chain ->
+                    chain.proceed(
+                        chain
+                            .request()
+                            .newBuilder()
+                            .header("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0 Safari/537.36")
+                            .build(),
+                    )
+                }.build(),
+        )
 
     private fun obtain(): ExoPlayer =
         player ?: ExoPlayer
@@ -29,6 +42,13 @@ actual class QuizClipPlayer(
         startMs: Long,
     ) {
         val p = obtain()
+        p.addListener(
+            object : Player.Listener {
+                override fun onPlayerError(error: androidx.media3.common.PlaybackException) {
+                    com.maxrave.logger.Logger.e("QuizClipPlayer", "Snippet playback error: ${error.message}")
+                }
+            },
+        )
         p.stop()
         p.clearMediaItems()
         p.setMediaItem(MediaItem.fromUri(url))

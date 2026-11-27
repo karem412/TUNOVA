@@ -98,6 +98,7 @@ kotlin {
             // Music Quiz snippet player needs ExoPlayer + an HTTP data source directly.
             implementation(libs.media3.exoplayer)
             implementation(libs.media3.datasource.okhttp)
+            implementation(libs.media3.exoplayer.hls)
 
             // Google Cast (gated: real SDK for full builds, no-op stub for FOSS builds)
             if (isFullBuild) {

@@ -10,10 +10,12 @@ import com.maxrave.tunova.ui.icon.LibraryMusic
 import com.maxrave.tunova.ui.icon.Search
 import com.maxrave.tunova.ui.icon.Sensors
 import com.maxrave.tunova.ui.icon.SimpIcons
+import com.maxrave.tunova.ui.icon.Star
 import com.maxrave.tunova.ui.navigation.destination.home.AnalyticsDestination
 import com.maxrave.tunova.ui.navigation.destination.home.HomeDestination
 import com.maxrave.tunova.ui.navigation.destination.library.LibraryDestination
 import com.maxrave.tunova.ui.navigation.destination.library.MixForYouDestination
+import com.maxrave.tunova.ui.navigation.destination.quiz.QuizDestination
 import com.maxrave.tunova.ui.navigation.destination.search.SearchDestination
 import com.maxrave.tunova.viewModel.SharedViewModel
 import org.jetbrains.compose.resources.StringResource
@@ -22,6 +24,7 @@ import tunova.composeapp.generated.resources.analytics
 import tunova.composeapp.generated.resources.home
 import tunova.composeapp.generated.resources.library
 import tunova.composeapp.generated.resources.mix
+import tunova.composeapp.generated.resources.quiz
 import tunova.composeapp.generated.resources.search
 import kotlin.reflect.KClass
 
@@ -65,6 +68,19 @@ sealed class BottomNavScreen(
         icon = {
             Icon(
                 SimpIcons.Search,
+                contentDescription = null,
+            )
+        },
+    )
+
+    // Tunova Music Quiz (EQUALS) — always shown, sits between Home and Mix.
+    data object Quiz : BottomNavScreen(
+        ordinal = 5,
+        destination = QuizDestination,
+        title = Res.string.quiz,
+        icon = {
+            Icon(
+                imageVector = SimpIcons.Star,
                 contentDescription = null,
             )
         },

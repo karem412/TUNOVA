@@ -43,6 +43,7 @@ import com.maxrave.tunova.ui.navigation.destination.home.AnalyticsDestination
 import com.maxrave.tunova.ui.navigation.destination.home.HomeDestination
 import com.maxrave.tunova.ui.navigation.destination.library.LibraryDestination
 import com.maxrave.tunova.ui.navigation.destination.library.MixForYouDestination
+import com.maxrave.tunova.ui.navigation.destination.quiz.QuizDestination
 import com.maxrave.tunova.ui.navigation.destination.search.SearchDestination
 import com.maxrave.tunova.ui.theme.typo
 import org.jetbrains.compose.resources.painterResource
@@ -73,6 +74,7 @@ fun AppBottomNavigationBar(
     val bottomNavScreens =
         listOfNotNull(
             BottomNavScreen.Home,
+            BottomNavScreen.Quiz,
             BottomNavScreen.MixForYou.takeIf { showMixForYouTab },
             BottomNavScreen.Analytics.takeIf { showAnalyticsTab },
             BottomNavScreen.Library,
@@ -86,6 +88,7 @@ fun AppBottomNavigationBar(
                 is LibraryDestination -> BottomNavScreen.Library.ordinal
                 is AnalyticsDestination -> BottomNavScreen.Analytics.ordinal
                 is MixForYouDestination -> BottomNavScreen.MixForYou.ordinal
+                is QuizDestination -> BottomNavScreen.Quiz.ordinal
                 else -> BottomNavScreen.Home.ordinal // Default to Home if not recognized
             },
         )
@@ -401,6 +404,7 @@ fun AppNavigationRail(
     val bottomNavScreens =
         listOfNotNull(
             BottomNavScreen.Home,
+            BottomNavScreen.Quiz,
             BottomNavScreen.MixForYou.takeIf { showMixForYouTab },
             BottomNavScreen.Analytics.takeIf { showAnalyticsTab },
             BottomNavScreen.Library,
@@ -414,6 +418,7 @@ fun AppNavigationRail(
                 is LibraryDestination -> BottomNavScreen.Library.ordinal
                 is AnalyticsDestination -> BottomNavScreen.Analytics.ordinal
                 is MixForYouDestination -> BottomNavScreen.MixForYou.ordinal
+                is QuizDestination -> BottomNavScreen.Quiz.ordinal
                 else -> BottomNavScreen.Home.ordinal // Default to Home if not recognized
             },
         )
