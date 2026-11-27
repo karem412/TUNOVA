@@ -11,6 +11,7 @@ import androidx.compose.runtime.Composable
 import androidx.navigation.NavHostController
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
+import androidx.navigation.toRoute
 import com.maxrave.tunova.ui.navigation.destination.home.AnalyticsDestination
 import com.maxrave.tunova.ui.navigation.destination.home.HomeDestination
 import com.maxrave.tunova.ui.navigation.destination.home.WrappedDestination
@@ -18,6 +19,8 @@ import com.maxrave.tunova.ui.theme.ForceDarkContent
 import com.maxrave.tunova.ui.navigation.destination.library.LibraryDestination
 import com.maxrave.tunova.ui.navigation.destination.library.MixForYouDestination
 import com.maxrave.tunova.ui.navigation.destination.player.FullscreenDestination
+import com.maxrave.tunova.ui.navigation.destination.quiz.QuizArtistDestination
+import com.maxrave.tunova.ui.navigation.destination.quiz.QuizDestination
 import com.maxrave.tunova.ui.navigation.destination.search.SearchDestination
 import com.maxrave.tunova.ui.screen.home.HomeScreen
 import com.maxrave.tunova.ui.screen.home.analytics.AnalyticsScreen
@@ -26,6 +29,8 @@ import com.maxrave.tunova.ui.screen.library.LibraryScreen
 import com.maxrave.tunova.ui.screen.library.MixForYouScreen
 import com.maxrave.tunova.ui.screen.other.SearchScreen
 import com.maxrave.tunova.ui.screen.player.FullscreenPlayer
+import com.maxrave.tunova.ui.screen.quiz.QuizGameScreen
+import com.maxrave.tunova.ui.screen.quiz.QuizHubScreen
 
 @Composable
 @ExperimentalMaterial3Api
@@ -119,6 +124,25 @@ fun AppNavigationGraph(
                         showNavBar.invoke(true)
                         showNowPlayingSheet.invoke()
                     },
+                )
+            }
+        }
+        // Music Quiz (EQUALS): hub + artist game
+        composable<QuizDestination> {
+            ForceDarkContent {
+                QuizHubScreen(
+                    navController = navController,
+                )
+            }
+        }
+        composable<QuizArtistDestination> { entry ->
+            val data = entry.toRoute<QuizArtistDestination>()
+            ForceDarkContent {
+                QuizGameScreen(
+                    artistId = data.artistId,
+                    artistName = data.artistName,
+                    thumbnail = data.thumbnail,
+                    navController = navController,
                 )
             }
         }

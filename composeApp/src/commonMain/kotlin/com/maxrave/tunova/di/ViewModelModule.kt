@@ -28,6 +28,8 @@ import com.maxrave.tunova.viewModel.NotificationViewModel
 import com.maxrave.tunova.viewModel.NowPlayingBottomSheetViewModel
 import com.maxrave.tunova.viewModel.PlaylistViewModel
 import com.maxrave.tunova.viewModel.PodcastViewModel
+import com.maxrave.tunova.viewModel.QuizGameViewModel
+import com.maxrave.tunova.viewModel.QuizViewModel
 import com.maxrave.tunova.viewModel.SearchViewModel
 import com.maxrave.tunova.viewModel.AutoEqViewModel
 import com.maxrave.tunova.viewModel.SettingsViewModel
@@ -241,6 +243,18 @@ val viewModelModule =
         }
         viewModel {
             ListenTogetherSettingsViewModel(get())
+        }
+        viewModel {
+            QuizViewModel(
+                get(),
+            )
+        }
+        viewModel {
+            QuizGameViewModel(
+                get(),
+                get(),
+                get(),
+            )
         }
         viewModel {
             ListenTogetherViewModel(
