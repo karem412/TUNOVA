@@ -4,6 +4,7 @@ import com.maxrave.logger.Logger
 import io.ktor.client.HttpClient
 import io.ktor.client.request.get
 import io.ktor.client.request.header
+import io.ktor.client.request.patch
 import io.ktor.client.request.post
 import io.ktor.client.request.setBody
 import io.ktor.client.statement.HttpResponse
@@ -77,6 +78,10 @@ class QuizLeaderboardClient(private val http: HttpClient) {
         }.getOrDefault(emptyList())
     }
 
+    /**
+     * Saves a finished run. If this player already has a row for the artist, the row is
+     * UPDATED with the new time (their position then rises); otherwise a row is inserted.
+     */
     suspend fun submit(
         artistId: String,
         name: String,
@@ -86,6 +91,28 @@ class QuizLeaderboardClient(private val http: HttpClient) {
     ): Boolean {
         if (!QuizLeaderboardConfig.enabled() || artistId.isBlank()) return false
         return runCatching {
+            // 1) Update the existing row, if any.
+            val patchRes =
+                http.patch("${QuizLeaderboardConfig.BASE_URL}/rest/v1/${QuizLeaderboardConfig.TABLE}?artist_id=eq.$artistId&name=eq.$name") {
+                    authHeaders().forEach { (k, v) -> header(k, v) }
+                    header(HttpHeaders.ContentType, "application/json")
+                    header("Prefer", "return=representation")
+                    setBody(
+                        json.encodeToString(
+                            SubmitBody.serializer(),
+                            SubmitBody(name = name, score = score, total = total, time_ms = timeMs, artist_id = artistId),
+                        ),
+                    )
+                }
+            val updated =
+                if (patchRes.status.isSuccess()) {
+                    json.decodeFromString<List<QuizLeaderboardEntry>>(patchRes.bodyAsText())
+                } else {
+                    emptyList()
+                }
+            if (updated.isNotEmpty()) return@runCatching true
+
+            // 2) No row yet — insert one.
             val res =
                 http.post("${QuizLeaderboardConfig.BASE_URL}/rest/v1/${QuizLeaderboardConfig.TABLE}") {
                     authHeaders().forEach { (k, v) -> header(k, v) }

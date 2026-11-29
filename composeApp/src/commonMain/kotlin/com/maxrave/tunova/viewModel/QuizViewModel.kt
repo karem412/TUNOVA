@@ -18,8 +18,10 @@ data class QuizHubState(
     val query: String = "",
     val searching: Boolean = false,
     val results: List<ArtistsResult> = emptyList(),
-    /** Four artist thumbnails for the purple collage at the top of the hub. */
-    val collage: List<ArtistsResult> = emptyList(),
+    /** Top row of 10 drifting artist circles (2000-2026 legends). */
+    val row1: List<ArtistsResult> = emptyList(),
+    /** Second row of 10, shown below the first. */
+    val row2: List<ArtistsResult> = emptyList(),
 )
 
 class QuizViewModel(
@@ -60,18 +62,29 @@ class QuizViewModel(
                 }
             }
         }
+        // Two rows of 10 drifting circles: top singers of 2000-2026.
+        // Each name is resolved individually so the rows are always full and curated.
         viewModelScope.launch {
-            // The collage: a handful of well-known artists so the hub looks alive before you search.
-            searchRepository.getSearchDataArtist("top music artists").collect { resource ->
-                if (resource is Resource.Success) {
-                    _state.update {
-                        it.copy(
-                            collage =
-                                resource.data
-                                    ?.filter { r -> r.browseId.isNotEmpty() && !r.thumbnails.isNullOrEmpty() }
-                                    ?.take(6)
-                                    .orEmpty(),
-                        )
+            val names = listOf(
+                "Beyoncé", "Rihanna", "Taylor Swift", "Adele", "Bruno Mars",
+                "Ed Sheeran", "Lady Gaga", "Drake", "Ariana Grande", "The Weeknd",
+                "Billie Eilish", "Justin Bieber", "Eminem", "Katy Perry", "Shakira",
+                "Usher", "Dua Lipa", "Post Malone", "Bad Bunny", "Kendrick Lamar",
+            )
+            val resolved = mutableListOf<com.maxrave.domain.data.model.searchResult.artists.ArtistsResult>()
+            names.forEach { name ->
+                launch {
+                    searchRepository.getSearchDataArtist(name).collect { resource ->
+                        if (resource is Resource.Success) {
+                            val artist = resource.data?.firstOrNull { it.browseId.isNotEmpty() && !it.thumbnails.isNullOrEmpty() }
+                            if (artist != null) {
+                                synchronized(resolved) {
+                                    if (resolved.none { it.browseId == artist.browseId }) resolved.add(artist)
+                                }
+                                val snapshot = synchronized(resolved) { resolved.toList() }
+                                _state.update { it.copy(row1 = snapshot.take(10), row2 = snapshot.drop(10).take(10)) }
+                            }
+                        }
                     }
                 }
             }

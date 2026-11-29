@@ -4,6 +4,7 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.maxrave.domain.manager.DataStoreManager
 import com.maxrave.domain.repository.ArtistRepository
+import com.maxrave.domain.repository.SearchRepository
 import com.maxrave.domain.repository.StreamRepository
 import com.maxrave.domain.utils.Resource
 import com.maxrave.logger.Logger
@@ -11,6 +12,7 @@ import com.maxrave.tunova.quiz.QuizClipPlayer
 import com.maxrave.tunova.quiz.QuizLeaderboardClient
 import com.maxrave.tunova.quiz.QuizLeaderboardEntry
 import com.maxrave.tunova.quiz.QuizLeaderboardConfig
+import com.maxrave.tunova.quiz.QuizSounds
 import com.maxrave.tunova.quiz.quizClipPlayer
 import io.ktor.client.HttpClient
 import io.ktor.client.engine.cio.CIO
@@ -84,6 +86,8 @@ data class QuizGamePhase(
     val songsLeft: Int = 0,
     /** True while the snippet URL is being fetched / buffered. */
     val clipLoading: Boolean = false,
+    /** 3..2..1 during "Get ready" — shown next to the timer and beeped. */
+    val countdown: Int = 0,
     /** Running clock, only ticks while a clip is playing (guessing time). */
     val elapsedMs: Long = 0L,
 ) {
@@ -95,6 +99,7 @@ data class QuizGamePhase(
 
 class QuizGameViewModel(
     private val artistRepository: ArtistRepository,
+    private val searchRepository: SearchRepository,
     private val streamRepository: StreamRepository,
     private val dataStoreManager: DataStoreManager,
 ) : ViewModel() {
@@ -160,13 +165,47 @@ class QuizGameViewModel(
                             songs.shuffled().map {
                                 QuizSongOption(
                                     videoId = it.videoId,
-                                    title = it.title,
+                                    title = it.title ?: "",
                                     thumbnail = it.thumbnails?.lastOrNull()?.url.orEmpty(),
                                     isExplicit = false,
                                     durationMs = it.durationSeconds * 1000L,
                                 )
                             }
                         _state.update { it.copy(phase = QuizPhase.Intro(best)) }
+                        // The browse shelf only carries ~5 songs; top up from a song search
+                        // so the game can run the full 10 rounds.
+                        if (songs.size < MAX_ROUNDS) {
+                            launch {
+                                searchRepository.getSearchDataSong(artistName).collect { res ->
+                                    if (res is Resource.Success) {
+                                        val extra =
+                                            res.data
+                                                ?.filter { song ->
+                                                    song.videoId.isNotBlank() &&
+                                                        (song.title ?: "").isNotBlank() &&
+                                                        song.artists.orEmpty().any { it.name.contains(artistName, ignoreCase = true) }
+                                                }
+                                                ?.distinctBy { it.videoId }
+                                                ?.filter { song -> pool.none { it.videoId == song.videoId } }
+                                                ?.take(MAX_ROUNDS - songs.size + 6)
+                                                ?.map {
+                                                    QuizSongOption(
+                                                        videoId = it.videoId,
+                                                        title = it.title ?: "",
+                                                        thumbnail = it.thumbnails?.lastOrNull()?.url.orEmpty(),
+                                                        isExplicit = false,
+                                                        durationMs = (it.durationSeconds ?: 0) * 1000L,
+                                                    )
+                                                }
+                                                .orEmpty()
+                                        if (extra.isNotEmpty()) {
+                                            pool = (pool + extra).distinctBy { it.videoId }.take(14)
+                                            Logger.i("QuizGame", "Pool topped up to ${pool.size} songs")
+                                        }
+                                    }
+                                }
+                            }
+                        }
                         return@collect
                     }
 
@@ -201,10 +240,13 @@ class QuizGameViewModel(
         }
         viewModelScope.launch {
             _state.update { it.copy(phase = QuizPhase.GetReady, elapsedMs = 0L, round = null) }
-            // "Get ready" — 3..2..1 (quickened)
+            // "Get ready" — 3..2..1 with a pip each step, shown next to the timer.
             for (i in 3 downTo 1) {
+                _state.update { it.copy(countdown = i) }
+                QuizSounds.beep()
                 delay(700)
             }
+            _state.update { it.copy(countdown = 0) }
             nextRound()
         }
     }
@@ -303,37 +345,35 @@ class QuizGameViewModel(
                     best
                 }
             clipPlayer.stop()
-            val savedName = dataStoreManager.getString(PLAYER_NAME_KEY).first().orEmpty()
+            // The player's display name is their signed-in YouTube channel name —
+            // no typing required.
+            val savedName =
+                (dataStoreManager.getString("AccountName").first().orEmpty().ifBlank {
+                    dataStoreManager.getString(PLAYER_NAME_KEY).first().orEmpty()
+                }).trim()
             _state.update {
                 it.copy(
                     phase = QuizPhase.Done(score, total, elapsedMs, percentile(score), newBest, playerName = savedName),
                 )
             }
-            // Global board (only when a server is configured).
-            if (QuizLeaderboardConfig.enabled()) {
-                refreshLeaderboard()
-                if (savedName.isNotBlank()) {
+            // Global board (only when a server is configured): post the run only when it
+            // beats this player's previous record — the board then shows their best time
+            // and their position rises with it.
+            if (QuizLeaderboardConfig.enabled() && savedName.isNotBlank()) {
+                val board = leaderboard.top(artistId)
+                _state.update { it.copy(phase = (it.phase as QuizPhase.Done).copy(leaderboard = board)) }
+                val mine = board.firstOrNull { it.name.equals(savedName, ignoreCase = true) }
+                val better =
+                    mine == null ||
+                        score > mine.score ||
+                        (score == mine.score && elapsedMs < mine.time_ms)
+                if (better) {
                     leaderboard.submit(artistId, savedName, score, total, elapsedMs)
-                    refreshLeaderboard()
+                    val fresh = leaderboard.top(artistId)
+                    _state.update { it.copy(phase = (it.phase as QuizPhase.Done).copy(leaderboard = fresh, submitted = true)) }
+                } else {
                     _state.update { it.copy(phase = (it.phase as QuizPhase.Done).copy(submitted = true)) }
                 }
-            }
-        }
-    }
-
-    /** Saves the display name used on the global board, then submits this run. */
-    fun joinLeaderboard(name: String) {
-        val trimmed = name.trim()
-        if (trimmed.isBlank()) return
-        viewModelScope.launch {
-            dataStoreManager.putString(PLAYER_NAME_KEY, trimmed)
-            val phase = _state.value.phase as? QuizPhase.Done ?: return@launch
-            leaderboard.submit(artistId, trimmed, phase.score, phase.total, phase.timeMs)
-            val board = leaderboard.top(artistId)
-            _state.update {
-                it.copy(
-                    phase = (it.phase as QuizPhase.Done).copy(submitted = true, playerName = trimmed, leaderboard = board),
-                )
             }
         }
     }

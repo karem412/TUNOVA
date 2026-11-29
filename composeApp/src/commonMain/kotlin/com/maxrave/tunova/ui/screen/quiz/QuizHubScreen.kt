@@ -17,7 +17,10 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
@@ -28,6 +31,9 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.snapshotFlow
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -36,6 +42,7 @@ import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.navigation.NavController
@@ -63,8 +70,8 @@ fun QuizHubScreen(
     val state by viewModel.state.collectAsStateWithLifecycle()
 
     LaunchedEffect(Unit) {
-        // Fire the default collage query on first entry.
-        if (state.collage.isEmpty()) viewModel.setQuery(viewModel.state.value.query)
+        // Fire the default queries on first entry.
+        if (state.row1.isEmpty()) viewModel.setQuery(viewModel.state.value.query)
     }
 
     Column(
@@ -90,58 +97,51 @@ fun QuizHubScreen(
         LazyColumn(
             modifier = Modifier.fillMaxSize(),
         ) {
-            // Collage: big overlapping artist circles, some bleeding off the edges,
-            // with the headline near its bottom — like the EQUALS page.
+            // Two rows of 10 drifting singer circles (2000-2026), then the headline.
             item {
-                BoxWithConstraints(
-                    modifier =
-                        Modifier
-                            .fillMaxWidth()
-                            .height(560.dp),
-                ) {
-                    val w = maxWidth
-                    val thumbs = state.collage.ifEmpty { null }
-                    // (x fraction of width, y dp, circle size dp)
-                    listOf(
-                        Triple(-0.16f, 40.dp, 250.dp),
-                        Triple(0.30f, 0.dp, 240.dp),
-                        Triple(0.68f, 60.dp, 230.dp),
-                        Triple(-0.08f, 270.dp, 180.dp),
-                        Triple(0.44f, 250.dp, 170.dp),
-                        Triple(0.80f, 300.dp, 170.dp),
-                    ).forEachIndexed { i, (fx, fy, fs) ->
-                        val thumb = thumbs?.getOrNull(i)?.thumbnails?.lastOrNull()?.url
-                        if (thumb != null) {
-                            AsyncImage(
-                                model = thumb,
-                                contentDescription = null,
-                                contentScale = ContentScale.Crop,
-                                modifier =
-                                    Modifier
-                                        .align(Alignment.TopStart)
-                                        .offset(x = w * fx, y = fy)
-                                        .size(fs)
-                                        .clip(CircleShape),
+                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                    QuizMarqueeRow(
+                        artists = state.row1,
+                        onPick = { artist ->
+                            navController.navigate(
+                                QuizArtistDestination(
+                                    artistId = artist.browseId,
+                                    artistName = artist.artist,
+                                    thumbnail = artist.thumbnails.lastOrNull()?.url.orEmpty(),
+                                ),
                             )
-                        }
-                    }
-                    Column(
-                        modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = 10.dp),
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                    ) {
-                        Text(
-                            text = "Are you a true\nMusic fan?",
-                            style = typo().titleLarge.copy(fontWeight = FontWeight.Bold, fontSize = 26.sp),
-                            textAlign = TextAlign.Center,
-                        )
-                        Spacer(modifier = Modifier.height(4.dp))
-                        Text(
-                            text = "Guess the song and compete with your friends",
-                            style = typo().labelMedium,
-                            color = Color.White.copy(alpha = 0.9f),
-                            textAlign = TextAlign.Center,
-                        )
-                    }
+                        },
+                    )
+                    Spacer(modifier = Modifier.height(10.dp))
+                    QuizMarqueeRow(
+                        artists = state.row2,
+                        onPick = { artist ->
+                            navController.navigate(
+                                QuizArtistDestination(
+                                    artistId = artist.browseId,
+                                    artistName = artist.artist,
+                                    thumbnail = artist.thumbnails.lastOrNull()?.url.orEmpty(),
+                                ),
+                            )
+                        },
+                    )
+                }
+            }
+            item {
+                Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.fillMaxWidth().padding(top = 14.dp, bottom = 6.dp)) {
+                    Text(
+                        text = "Are you a true\nMusic fan?",
+                        style = typo().titleLarge.copy(fontWeight = FontWeight.Bold, fontSize = 26.sp),
+                        color = Color.White,
+                        textAlign = TextAlign.Center,
+                    )
+                    Spacer(modifier = Modifier.height(4.dp))
+                    Text(
+                        text = "Guess the song and compete with your friends",
+                        style = typo().labelMedium,
+                        color = Color.White.copy(alpha = 0.9f),
+                        textAlign = TextAlign.Center,
+                    )
                 }
             }
 
@@ -242,6 +242,60 @@ fun QuizHubScreen(
             item {
                 Spacer(modifier = Modifier.height(160.dp))
             }
+        }
+    }
+}
+
+/** One horizontal row of circular artist photos that drifts sideways on its own,
+ *  pauses while the user drags, and resumes automatically. Loops forever. */
+@Composable
+private fun QuizMarqueeRow(
+    artists: List<com.maxrave.domain.data.model.searchResult.artists.ArtistsResult>,
+    onPick: (com.maxrave.domain.data.model.searchResult.artists.ArtistsResult) -> Unit,
+) {
+    if (artists.isEmpty()) return
+    val list = remember(artists) { artists + artists } // duplicated for the seamless loop
+    val listState = rememberLazyListState()
+    val density = LocalDensity.current
+    val stepPx = with(density) { 0.6.dp.toPx() } // ~36dp/s at 60fps: slow and calm
+
+    // Auto-drift, one frame at a time; skipped while the user's finger is on it.
+    LaunchedEffect(list) {
+        while (true) {
+            if (!listState.isScrollInProgress) {
+                listState.dispatchRawDelta(stepPx)
+            }
+            withFrameNanos { }
+        }
+    }
+    // Seamless wrap: when we've drifted past the first copy, jump back one copy's width.
+    LaunchedEffect(list) {
+        snapshotFlow { listState.firstVisibleItemIndex }.collect { index ->
+            if (index >= artists.size) {
+                listState.scrollToItem(index - artists.size)
+            }
+        }
+    }
+
+    LazyRow(
+        state = listState,
+        horizontalArrangement = Arrangement.spacedBy(10.dp),
+        contentPadding = PaddingValues(horizontal = 10.dp),
+        modifier = Modifier.fillMaxWidth(),
+        userScrollEnabled = true,
+    ) {
+        items(list.size, key = { it }) { index ->
+            val artist = list[index]
+            AsyncImage(
+                model = artist.thumbnails.lastOrNull()?.url,
+                contentDescription = artist.artist,
+                contentScale = ContentScale.Crop,
+                modifier =
+                    Modifier
+                        .size(140.dp)
+                        .clip(CircleShape)
+                        .clickable { onPick(artist) },
+            )
         }
     }
 }

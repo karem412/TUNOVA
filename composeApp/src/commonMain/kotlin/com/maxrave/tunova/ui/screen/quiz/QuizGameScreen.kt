@@ -113,7 +113,6 @@ fun QuizGameScreen(
             leaderboard = phase.leaderboard,
             playerName = phase.playerName,
             submitted = phase.submitted,
-            onJoinLeaderboard = { viewModel.joinLeaderboard(it) },
             onPlayAgain = { viewModel.playAgain() },
             onBack = { navController.popBackStack() },
         )
@@ -350,14 +349,22 @@ private fun QuizPlayLayout(
                 Icon(imageVector = SimpIcons.Close, contentDescription = "Close", tint = MaterialTheme.colorScheme.onBackground)
             }
             Spacer(modifier = Modifier.weight(1f))
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Text(
-                    text = "≡ EQUALS",
-                    style = typo().titleSmall.copy(fontWeight = FontWeight.Bold, letterSpacing = 3.sp),
-                    color = MaterialTheme.colorScheme.onBackground.copy(alpha = 0.85f),
-                )
+            // 3..2..1 countdown chip, right next to the timer, during "Get ready".
+            if (state.countdown > 0) {
+                Surface(shape = CircleShape, color = Color.White) {
+                    Box(
+                        modifier = Modifier.size(36.dp),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Text(
+                            text = state.countdown.toString(),
+                            style = typo().titleMedium.copy(fontWeight = FontWeight.Bold),
+                            color = Color.Black,
+                        )
+                    }
+                }
+                Spacer(modifier = Modifier.width(8.dp))
             }
-            Spacer(modifier = Modifier.weight(1f))
             Surface(shape = RoundedCornerShape(20.dp), color = Color.White) {
                 Text(
                     text = formatClock(timerMs),
@@ -493,7 +500,6 @@ private fun QuizResult(
     leaderboard: List<QuizLeaderboardEntry>,
     playerName: String,
     submitted: Boolean,
-    onJoinLeaderboard: (String) -> Unit,
     onPlayAgain: () -> Unit,
     onBack: () -> Unit,
 ) {
@@ -521,7 +527,7 @@ private fun QuizResult(
         )
         Spacer(modifier = Modifier.height(16.dp))
         Text(
-            text = "$percentile fan of\n${state.artistName}",
+            text = state.artistName,
             style = typo().headlineSmall.copy(fontWeight = FontWeight.Bold),
             color = Color.White,
             textAlign = TextAlign.Center,
@@ -550,19 +556,12 @@ private fun QuizResult(
 
         // Global leaderboard (visible once a server is configured)
         if (QuizLeaderboardConfig.enabled()) {
-            val nameInput = androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf(playerName) }
             Surface(
                 shape = RoundedCornerShape(16.dp),
                 color = Color.Black.copy(alpha = 0.45f),
                 modifier = Modifier.fillMaxWidth().padding(horizontal = 24.dp),
             ) {
                 Column(modifier = Modifier.fillMaxWidth().padding(12.dp)) {
-                    Text(
-                        text = "🏆 Top fans in the world",
-                        style = typo().titleSmall.copy(fontWeight = FontWeight.Bold),
-                        color = Color.White,
-                    )
-                    Spacer(modifier = Modifier.height(8.dp))
                     if (leaderboard.isEmpty()) {
                         Text(
                             text = "Be the first on the board — fastest perfect run wins.",
@@ -570,9 +569,15 @@ private fun QuizResult(
                             color = Color.White.copy(alpha = 0.7f),
                         )
                     } else {
+                        // Your name appears once, pinned with your best time; every better
+                        // run updates your time and lifts your position automatically.
                         leaderboard.take(10).forEachIndexed { i, e ->
+                            val mine = playerName.isNotBlank() && e.name.equals(playerName, ignoreCase = true)
                             Row(
-                                modifier = Modifier.fillMaxWidth().padding(vertical = 3.dp),
+                                modifier =
+                                    Modifier
+                                        .fillMaxWidth()
+                                        .padding(vertical = 3.dp),
                                 verticalAlignment = Alignment.CenterVertically,
                             ) {
                                 Text(
@@ -582,9 +587,9 @@ private fun QuizResult(
                                     modifier = Modifier.width(24.dp),
                                 )
                                 Text(
-                                    text = e.name,
-                                    style = typo().bodySmall.copy(fontWeight = if (i == 0) FontWeight.Bold else FontWeight.Normal),
-                                    color = Color.White,
+                                    text = e.name + if (mine) "  (you)" else "",
+                                    style = typo().bodySmall.copy(fontWeight = FontWeight.Bold),
+                                    color = if (mine) CorrectGreen else Color.White,
                                     modifier = Modifier.weight(1f),
                                 )
                                 Text(
@@ -600,38 +605,6 @@ private fun QuizResult(
                                 )
                             }
                         }
-                    }
-                    Spacer(modifier = Modifier.height(10.dp))
-                    if (!submitted) {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            androidx.compose.material3.OutlinedTextField(
-                                value = nameInput.value,
-                                onValueChange = { nameInput.value = it },
-                                singleLine = true,
-                                placeholder = { Text("Your name", style = typo().bodySmall, color = Color.White.copy(alpha = 0.6f)) },
-                                textStyle = typo().bodySmall.copy(color = Color.White),
-                                modifier = Modifier.width(190.dp),
-                            )
-                            Spacer(modifier = Modifier.width(8.dp))
-                            Surface(
-                                shape = RoundedCornerShape(10.dp),
-                                color = Color.White,
-                                modifier = Modifier.clickable { onJoinLeaderboard(nameInput.value) },
-                            ) {
-                                Text(
-                                    text = "Submit",
-                                    style = typo().labelMedium.copy(fontWeight = FontWeight.Bold),
-                                    color = Color.Black,
-                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
-                                )
-                            }
-                        }
-                    } else {
-                        Text(
-                            text = "✅ Your run is on the world board",
-                            style = typo().labelMedium,
-                            color = CorrectGreen,
-                        )
                     }
                 }
             }
