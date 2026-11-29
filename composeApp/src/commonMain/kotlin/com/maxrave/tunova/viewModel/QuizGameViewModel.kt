@@ -155,7 +155,7 @@ class QuizGameViewModel(
                                 // unreliable — never filter on it here.
                                 .filter { it.isAvailable && it.videoId.isNotBlank() }
                                 .distinctBy { it.title.trim().lowercase() }
-                                .take(14)
+                                .take(MAX_ROUNDS)
                         Logger.i("QuizGame", "Artist $artistId: ${songs.size} usable songs")
                         if (songs.size < 3) {
                             // Wait for a later emission before giving up — the first one is often empty.
@@ -199,7 +199,7 @@ class QuizGameViewModel(
                                                 }
                                                 .orEmpty()
                                         if (extra.isNotEmpty()) {
-                                            pool = (pool + extra).distinctBy { it.videoId }.take(14)
+                                            pool = (pool + extra).distinctBy { it.videoId }.take(MAX_ROUNDS)
                                             Logger.i("QuizGame", "Pool topped up to ${pool.size} songs")
                                         }
                                     }
