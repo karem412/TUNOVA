@@ -121,8 +121,8 @@ class QuizGameViewModel(
     private val streamCache = mutableMapOf<String, String?>()
 
     companion object {
-        /** How much of a song plays as a clip, milliseconds. */
-        const val CLIP_MS = 8_000L
+        /** How much of a song plays as a clip, milliseconds — the first 20 seconds. */
+        const val CLIP_MS = 20_000L
 
         /** Feedback flash before the next round. */
         const val FEEDBACK_MS = 500L
@@ -317,16 +317,19 @@ class QuizGameViewModel(
                 nextRound()
                 return@launch
             }
-            val startMs = clipStartMs(correct.durationMs)
-            clipPlayer.play(url, startMs)
+            // Always from the start of the song — quicker to load, easier to recognise.
+            clipPlayer.play(url, 0)
             _state.update { it.copy(clipLoading = false) }
             startTimer()
+            // No answer yet when the snippet ends? Play it again from the start.
+            // The clock keeps counting the whole time.
             clipTimeoutJob =
                 launch {
-                    delay(CLIP_MS)
-                    // Ran out of listening time: counts as a miss, same as YouTube's game.
-                    if (_state.value.phase is QuizPhase.Guessing) {
-                        answer(-1)
+                    while (_state.value.phase is QuizPhase.Guessing) {
+                        delay(CLIP_MS)
+                        if (_state.value.phase is QuizPhase.Guessing) {
+                            clipPlayer.play(url, 0)
+                        }
                     }
                 }
         }
@@ -337,13 +340,10 @@ class QuizGameViewModel(
             val total = minOf(MAX_ROUNDS, pool.size)
             val best = loadBestRecord(artistId)
             val thisRun = QuizRecord(score, total, elapsedMs)
-            val newBest =
-                if (best == null || thisRun.score > best.score || (thisRun.score == best.score && thisRun.timeMs < best.timeMs)) {
-                    saveBestRecord(thisRun)
-                    thisRun
-                } else {
-                    best
-                }
+            var newBest = betterRecord(best, thisRun)
+            if (newBest != best) {
+                saveBestRecord(newBest)
+            }
             clipPlayer.stop()
             // The player's display name is their signed-in YouTube channel name —
             // no typing required.
@@ -361,6 +361,16 @@ class QuizGameViewModel(
             // and their position rises with it.
             if (QuizLeaderboardConfig.enabled() && savedName.isNotBlank()) {
                 val board = leaderboard.top(artistId)
+                // The world board is the source of truth: adopt the server's own entry when
+                // it beats what this device has stored.
+                board.firstOrNull { it.name.equals(savedName, ignoreCase = true) }?.let { mine ->
+                    val serverRecord = QuizRecord(mine.score, mine.total, mine.time_ms)
+                    val merged = betterRecord(newBest, serverRecord)
+                    if (merged != newBest) {
+                        newBest = merged
+                        saveBestRecord(merged)
+                    }
+                }
                 _state.update { it.copy(phase = (it.phase as QuizPhase.Done).copy(leaderboard = board)) }
                 val mine = board.firstOrNull { it.name.equals(savedName, ignoreCase = true) }
                 val better =
@@ -434,15 +444,10 @@ class QuizGameViewModel(
 
     // --- helpers ---
 
-    private fun clipStartMs(durationMs: Long): Long {
-        return if (durationMs >= 90_000L) {
-            // Skip intros: start at least a minute in when we know the length.
-            val maxStart = (durationMs - CLIP_MS).coerceAtLeast(60_000L)
-            Random.nextLong(60_000L, maxStart + 1)
-        } else {
-            // Shelf rows often come without duration text; use a safe mid-song range.
-            Random.nextLong(30_000L, 70_000L)
-        }
+    /** Ranking rule: best score first, then the fastest time. */
+    private fun betterRecord(a: QuizRecord?, b: QuizRecord): QuizRecord {
+        if (a == null) return b
+        return if (b.score > a.score || (b.score == a.score && b.timeMs < a.timeMs)) b else a
     }
 
     /** Local stand-in for YouTube's global fan percentile. */
